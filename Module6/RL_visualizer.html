@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>RL GridWorld Visualization</title>
+    <style>
+        body { font-family: Arial, sans-serif; display: flex; justify-content: center; align-items: center; flex-direction: column; background-color: #f4f7f9; }
+        h1 { color: #2c3e50; }
+        /* --- General Layout --- */
+        #rl-diagram { display: flex; align-items: flex-start; margin: 30px; width: 900px; justify-content: space-around; }
+        .component { border: 2px solid #3498db; padding: 15px 25px; margin: 0 10px; text-align: center; border-radius: 10px; background-color: #ecf0f1; box-shadow: 4px 4px 10px rgba(0,0,0,0.1); flex-basis: 35%; }
+        .agent { border-color: #2ecc71; }
+        .environment { border-color: #e74c3c; flex-basis: 55%; }
+        .arrow { font-size: 20px; margin: 50px 10px; cursor: default; font-weight: bold; align-self: center; color: #7f8c8d; }
+
+        /* --- Grid Styles --- */
+        #environment-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr); /* 3 columns for S0, S1, S2 */
+            gap: 5px;
+            width: 100%;
+            margin-top: 10px;
+            border: 2px solid #34495e;
+            border-radius: 5px;
+        }
+        .grid-cell {
+            padding: 20px 10px;
+            border: 1px solid #bdc3c7;
+            background-color: #fff;
+            text-align: center;
+            font-weight: bold;
+            font-size: 14px;
+            min-height: 50px;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+        .start-cell { background-color: #f7e0e0; } /* Light red for start */
+        .goal-cell { background-color: #e0f7e0; } /* Light green for goal */
+        
+        /* Agent position indicator */
+        .agent-position {
+            background-color: #2ecc71; /* Green color for the agent */
+            color: white;
+            border: 3px solid #27ae60;
+            border-radius: 50%;
+            width: 30px;
+            height: 30px;
+            position: absolute;
+            bottom: 5px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            animation: pulse 1s infinite alternate; /* Simple animation to highlight */
+        }
+
+        /* --- Log and Button Styles (from previous code) --- */
+        #log { margin-top: 20px; width: 80%; max-width: 850px; border: 1px solid #ccc; padding: 10px; height: 150px; overflow-y: scroll; font-family: monospace; background-color: #f9f9f9; }
+        button { padding: 10px 20px; font-size: 16px; cursor: pointer; background-color: #3498db; color: white; border: none; border-radius: 5px; margin-top: 10px; }
+        .highlight-action { color: #3498db; font-weight: bold; }
+        .highlight-reward { color: #e74c3c; font-weight: bold; }
+        .highlight-state { color: #2ecc71; font-weight: bold; }
+
+        @keyframes pulse {
+            from { opacity: 1; }
+            to { opacity: 0.7; }
+        }
+    </style>
+</head>
+<body>
+
+    <h1>🧠 RL GridWorld Visualization</h1>
+    <p>Watch the Agent move visually and update its Policy (Q-Table).</p>
+
+    <div id="rl-diagram">
+        <div class="component agent">
+            <h2>AGENT 🤖</h2>
+            <p>Current Policy/Best Action for **S**: <span id="q-value-display">Q(S, A) = 0</span></p>
+            <p>Chooses an **Action** (A) based on Policy.</p>
+            
+            <div id="q-table-container">
+                <strong>Q-Table (Q(S, A))</strong>
+                <table id="q-table"></table>
+            </div>
+        </div>
+        
+        <span class="arrow action-arrow">➡️ Action (A)</span>
+        
+        <div class="component environment">
+            <h2>ENVIRONMENT 🗺️</h2>
+            <p>Current **State** (S): <span id="state-display">Start (S0)</span></p>
+            <p>The **Agent** (•) is here:</p>
+            
+            <div id="environment-grid">
+                </div>
+        </div>
+        
+        <span class="arrow reward-arrow">⬅️ Reward (R) & State (S')</span>
+    </div>
+
+    <button onclick="runStep()">Run RL Step</button>
+
+    <h3>📜 Interaction Log</h3>
+    <div id="log"></div>
+
+    <script>
+        // --- RL CORE COMPONENTS ---
+
+        const ENV = {
+            states: ['S0: Start', 'S1: Middle', 'S2: Goal!'],
+            actions: ['Move Right', 'Move Left', 'Wait'],
+            transition: (state, action) => {
+                let stateIndex = ENV.states.indexOf(state);
+                
+                if (state === 'S2: Goal!') {
+                    return { nextState: state, reward: 0 };
+                }
+
+                if (action === 'Move Right') {
+                    let nextIndex = Math.min(stateIndex + 1, ENV.states.length - 1);
+                    let reward = (nextIndex === ENV.states.length - 1) ? 10 : 0;
+                    return { nextState: ENV.states[nextIndex], reward: reward };
+                } 
+                else if (action === 'Move Left' && state === 'S1: Middle') {
+                    return { nextState: 'S0: Start', reward: -2 };
+                }
+                
+                return { nextState: state, reward: 0 };
+            }
+        };
+
+        let currentState = ENV.states[0];
+        let Q_TABLE = {}; 
+        const LEARNING_RATE = 0.5;
+        const DISCOUNT_FACTOR = 0.9;
+        const EXPLORATION_RATE = 0.1;
+
+        // Initialize Q-Table
+        ENV.states.forEach(s => {
+            Q_TABLE[s] = {};
+            ENV.actions.forEach(a => {
+                Q_TABLE[s][a] = 0;
+            });
+        });
+
+        // --- SIMULATION LOGIC ---
+
+        function log(message) {
+            const logElement = document.getElementById('log');
+            logElement.innerHTML += `<p>${message}</p>`;
+            logElement.scrollTop = logElement.scrollHeight;
+        }
+
+        function chooseAction(state) {
+            let maxQ = -Infinity;
+            let bestActions = [];
+
+            for (const action of ENV.actions) {
+                if (Q_TABLE[state][action] > maxQ) {
+                    maxQ = Q_TABLE[state][action];
+                    bestActions = [action];
+                } else if (Q_TABLE[state][action] === maxQ) {
+                    bestActions.push(action);
+                }
+            }
+
+            if (Math.random() < EXPLORATION_RATE) {
+                const randomAction = ENV.actions[Math.floor(Math.random() * ENV.actions.length)];
+                log(`Agent is <span class="highlight-action">exploring</span> and chooses **${randomAction}**.`);
+                return randomAction;
+            } else {
+                const bestAction = bestActions[Math.floor(Math.random() * bestActions.length)];
+                log(`Agent is <span class="highlight-action">exploiting</span> and chooses **${bestAction}** (Max Q: ${maxQ.toFixed(2)}).`);
+                return bestAction;
+            }
+        }
+
+        function updateQValue(oldState, action, reward, newState) {
+            const maxFutureQ = Math.max(...Object.values(Q_TABLE[newState]));
+            const currentQ = Q_TABLE[oldState][action];
+            
+            const newQ = currentQ + LEARNING_RATE * (reward + DISCOUNT_FACTOR * maxFutureQ - currentQ);
+            
+            Q_TABLE[oldState][action] = newQ;
+            log(`Policy Update: **Q(${oldState.substring(0, 2)}, ${action.substring(0, 1)})** updated from ${currentQ.toFixed(2)} to <span style="color:#2980b9;">**${newQ.toFixed(2)}**</span>.`);
+        }
+
+        // --- Function to draw the Environment Grid ---
+        function drawEnvironmentGrid() {
+            const gridContainer = document.getElementById('environment-grid');
+            gridContainer.innerHTML = '';
+            
+            ENV.states.forEach(state => {
+                let cellClass = 'grid-cell';
+                let content = state.split(': ')[1]; // e.g., 'Start', 'Middle', 'Goal!'
+                
+                if (state.includes('Start')) {
+                    cellClass += ' start-cell';
+                } else if (state.includes('Goal')) {
+                    cellClass += ' goal-cell';
+                }
+
+                let agentIcon = '';
+                if (state === currentState) {
+                    agentIcon = '<div class="agent-position">•</div>';
+                }
+                
+                gridContainer.innerHTML += `<div id="${state.split(':')[0]}" class="${cellClass}"><span>${state.split(':')[0]}</span><br/>${content}${agentIcon}</div>`;
+            });
+        }
+        // ------------------------------------------
+        
+        // --- Function to draw the Q-Table ---
+        function drawQTable() {
+            const table = document.getElementById('q-table');
+            table.innerHTML = ''; 
+
+            let header = '<tr><th>State</th>';
+            ENV.actions.forEach(a => {
+                header += `<th>${a.substring(0, 4)}...</th>`; 
+            });
+            header += '</tr>';
+            table.innerHTML += header;
+
+            ENV.states.forEach(state => {
+                let rowClass = state === currentState ? 'current-state-row' : '';
+                let row = `<tr class="${rowClass}"><td>${state.split(':')[0]}</td>`;
+                let maxQ = -Infinity;
+                
+                ENV.actions.forEach(a => {
+                    if (Q_TABLE[state][a] > maxQ) {
+                        maxQ = Q_TABLE[state][a];
+                    }
+                });
+
+                ENV.actions.forEach(a => {
+                    const qValue = Q_TABLE[state][a];
+                    let cellClass = '';
+                    
+                    if (qValue === maxQ && maxQ >= 0) {
+                        cellClass = 'best-q';
+                    }
+                    
+                    row += `<td class="${cellClass}">${qValue.toFixed(2)}</td>`;
+                });
+                row += '</tr>';
+                table.innerHTML += row;
+            });
+        }
+
+        function updateDisplay() {
+            document.getElementById('state-display').textContent = currentState;
+            
+            let maxQ = -Infinity;
+            let bestAction = 'N/A';
+            
+            for (const [action, qValue] of Object.entries(Q_TABLE[currentState])) {
+                if (qValue > maxQ) {
+                    maxQ = qValue;
+                    bestAction = action;
+                }
+            }
+            
+            if (maxQ === 0 && bestAction === 'N/A') {
+                bestAction = ENV.actions[0];
+            }
+            
+            document.getElementById('q-value-display').innerHTML = `**Q(${currentState.substring(0, 2)}, ${bestAction.substring(0, 1)})** = ${maxQ.toFixed(2)}`;
+            
+            drawQTable();
+            drawEnvironmentGrid(); // Update the grid on every step
+        }
+
+        function runStep() {
+            if (currentState === 'S2: Goal!') {
+                log('--- Episode Finished! Restarting Agent to **S0: Start** ---');
+                currentState = ENV.states[0];
+                updateDisplay();
+                return;
+            }
+
+            const oldState = currentState;
+            const action = chooseAction(oldState);
+            const { nextState, reward } = ENV.transition(oldState, action);
+            
+            log(`Environment Transition: Moved from <span class="highlight-state">${oldState}</span> to <span class="highlight-state">${nextState}</span>.`);
+            log(`Environment returns **Reward (R)** of <span class="highlight-reward">${reward}</span>.`);
+            
+            updateQValue(oldState, action, reward, nextState);
+
+            currentState = nextState;
+            
+            updateDisplay();
+            log('--- End of Step ---');
+        }
+
+        // Initialize the display on load
+        window.onload = updateDisplay;
+
+    </script>
+
+</body>
+</html>
